@@ -70,3 +70,14 @@ def test_corpus_has_no_duplicates():
 def test_link_sections_are_skipped():
     raw = "# T\n\n" + "Useful content. " * 10 + "\n\n## Learn More\n\n" + "- Another page about this.\n" * 5
     assert [p["section"] for p in split_page(raw)] == ["T"]
+
+
+def test_each_defined_term_is_its_own_chunk():
+    raw = (
+        "# T\n\n## Key Concepts\n\nvector\n\nA vector is an array of numbers.\n\nIt has dimensions.\n\n"
+        "embedding model\n\nEmbedding models are algorithms that create vectors."
+    )
+    assert split_page(raw) == [
+        {"section": "Key Concepts: vector", "text": "A vector is an array of numbers.\n\nIt has dimensions."},
+        {"section": "Key Concepts: embedding model", "text": "Embedding models are algorithms that create vectors."},
+    ]

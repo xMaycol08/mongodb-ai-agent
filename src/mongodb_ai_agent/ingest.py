@@ -26,6 +26,9 @@ MAX_CHUNKS_PER_PAGE = 50
 LINK_SECTIONS = {"learn more", "see also", "next steps", "additional resources", "learn by watching"}
 FENCE = re.compile(r"^[ \t]*(`{3,})[^\n]*\n.*?^[ \t]*\1[ \t]*$", re.M | re.S)
 
+# En «Key Concepts», cada término es un párrafo corto sin puntuación seguido de su definición.
+TERM = re.compile(r"(?:^|\n\n)(\w[\w \-]{1,40})\n\n(?=[A-Z])")
+
 splitter = RecursiveCharacterTextSplitter(chunk_size=1200, chunk_overlap=120)
 
 
@@ -61,6 +64,12 @@ def page_title(markdown: str) -> str:
     return match.group(1).replace("`", "").strip() if match else "MongoDB Documentation"
 
 
+def split_definitions(body: str) -> list[tuple[str, str]]:
+    """Pares (término, definición): juntos en un fragmento, el vector no representa a ninguno."""
+    _, *pieces = TERM.split(body)
+    return [(term, text.strip()) for term, text in zip(pieces[::2], pieces[1::2])]
+
+
 def split_page(markdown: str) -> list[dict]:
     """Divide por secciones y luego por tamaño; cada fragmento recuerda su sección."""
     outside_code = FENCE.sub(lambda m: " " * len(m.group(0)), markdown)
@@ -75,6 +84,10 @@ def split_page(markdown: str) -> list[dict]:
         name = heading.group(1).replace("`", "").strip() if heading else ""
         body = section[heading.end() :].strip() if heading else section
         if len(body) < 60 or name.lower().rstrip(":") in LINK_SECTIONS:
+            continue
+        definitions = split_definitions(body) if name.lower() == "key concepts" else []
+        if definitions:
+            result += [{"section": f"{name}: {term}", "text": text} for term, text in definitions]
             continue
         result += [{"section": name, "text": part} for part in splitter.split_text(body)]
     return result[:MAX_CHUNKS_PER_PAGE]

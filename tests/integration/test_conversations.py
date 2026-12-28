@@ -1,0 +1,91 @@
+"""Conversaciones reales con Qwen3, embeddings locales y Atlas."""
+
+import asyncio
+import re
+from uuid import uuid4
+
+import pytest
+
+from mongodb_ai_agent import agent, api, db
+from mongodb_ai_agent.corpus import CORPUS, DOCS_BASE_URL
+
+pytestmark = pytest.mark.integration
+
+
+@pytest.fixture
+def session():
+    session_id = str(uuid4())
+    yield session_id
+    agent.get_graph().checkpointer.delete_thread(session_id)
+    db.sessions().delete_one({"_id": session_id})
+
+
+def ask(session_id, question, language="es"):
+    events = list(agent.stream_turn(session_id, question, language))
+    return events, agent.read_turns(session_id)[-1]
+
+
+def urls(category):
+    return {f"{DOCS_BASE_URL}{path}/" for path in CORPUS[category]}
+
+
+def test_respaldar_reaches_the_backup_documentation(session):
+    events, turn = ask(session, "¿Cuáles son las mejores prácticas para respaldar MongoDB?")
+    tool = turn["tools"][0]
+    assert tool["name"] == "search_docs"
+    assert re.search("backup|back(ing)? up", tool["args"]["query"], re.I)
+    assert tool["sources"][0]["url"] in urls("backups")
+    assert sum(s["url"] in urls("backups") for s in tool["sources"]) >= 3
+    assert turn["cited"]
+    assert "".join(e["text"] for e in events if e["type"] == "token") == turn["answer"]
+    # Cada fuente mostrada existe en la colección.
+    for source in tool["sources"]:
+        assert db.chunks().count_documents({"url": source["url"], "section": source["section"]}) > 0
+
+
+def test_comparison_is_answered_from_the_documentation(session):
+    _, turn = ask(session, "¿Cuál es la diferencia entre un modelo de embeddings y un LLM?")
+    assert "LLM" in turn["tools"][0]["args"]["query"]
+    assert turn["cited"]
+
+
+def test_page_summary_reads_the_requested_page(session):
+    _, turn = ask(session, "Resume la página Change Streams")
+    assert turn["tools"][0]["name"] == "get_page"
+    assert turn["tools"][0]["sources"][0]["title"] == "MongoDB Change Streams"
+    assert "oplog" in turn["answer"] or "tiempo real" in turn["answer"]
+
+
+def test_closing_the_connection_frees_the_model(session):
+    async def cut_after_first_token():
+        request = api.ChatRequest(session_id=session, message="Explica el sharding en detalle")
+        stream = api.cancellable(request)
+        async for event in stream:
+            if '"token"' in event:
+                break
+        await stream.aclose()
+
+    asyncio.run(cut_after_first_token())
+    assert api.generation_lock.acquire(timeout=5)
+    api.generation_lock.release()
+
+
+def test_memory_survives_a_new_graph(session):
+    ask(session, "¿Qué es un índice TTL?")
+    agent.get_graph.cache_clear()
+    db.get_client.cache_clear()
+    _, turn = ask(session, "¿Qué te pregunté anteriormente?")
+    assert "TTL" in turn["answer"]
+    assert turn["tools"] == []
+
+
+def test_answers_in_english_when_selected(session):
+    _, turn = ask(session, "How do I choose a shard key?", "en")
+    assert turn["tools"][0]["sources"][0]["url"] in urls("replication-sharding")
+    assert " the " in turn["answer"]
+
+
+def test_off_topic_is_declined(session):
+    _, turn = ask(session, "Dame una receta de ceviche")
+    assert turn["tools"] == []
+    assert "MongoDB" in turn["answer"]

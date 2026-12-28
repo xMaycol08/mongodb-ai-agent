@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://127.0.0.1:11434"
     llm_model: str = "qwen3:4b-instruct-2507-q4_K_M"
     llm_context: int = 8192
+    # Todas las capas en la GPU (3,4 GB de VRAM). Redúcelo si tu GPU tiene menos memoria.
+    llm_gpu_layers: int = 99
     embedding_model: str = "qwen3-embedding:0.6b"
     embedding_dimensions: int = 1024
 
@@ -26,7 +28,7 @@ class Settings(BaseSettings):
     top_k: int = 5
     # vectorSearchScore con similitud coseno va de 0 a 1; por debajo de esto el fragmento no es útil.
     min_score: float = 0.80
-    max_tool_rounds: int = 3
+    max_tool_rounds: int = 2
 
     @property
     def chunks_collection(self) -> str:
