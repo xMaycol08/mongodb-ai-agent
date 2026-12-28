@@ -4,11 +4,13 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
+import ollama
 import requests
 from pymongo.errors import PyMongoError
 
 from . import db
 from .config import get_settings
+from .embeddings import embed_query
 
 
 def ollama_status() -> dict[str, Any]:
@@ -68,3 +70,24 @@ def get_status() -> dict[str, Any]:
     with ThreadPoolExecutor(2) as pool:
         ollama, mongodb = pool.submit(ollama_status), pool.submit(mongodb_status)
         return {"ollama": ollama.result(), "mongodb": mongodb.result()}
+
+
+def load_models() -> None:
+    """Pide a Ollama que cargue ambos modelos con las mismas opciones que usa el agente."""
+    settings = get_settings()
+    state = ollama_status()
+    if state["llm_loaded"] or not state["llm_installed"]:
+        return
+    try:
+        requests.post(
+            f"{settings.ollama_base_url}/api/generate",
+            json={
+                "model": settings.llm_model,
+                "keep_alive": 1800,
+                "options": {"num_ctx": settings.llm_context, "num_gpu": settings.llm_gpu_layers},
+            },
+            timeout=180,
+        )
+        embed_query("MongoDB")
+    except (OSError, ollama.ResponseError):
+        pass  # Es solo una optimización: la pregunta mostrará el error si persiste.

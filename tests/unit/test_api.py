@@ -62,6 +62,13 @@ def test_second_simultaneous_request_is_told_to_wait(client):
         assert events(chat(client)) == [{"type": "error", "code": "busy"}]
 
 
+def test_warmup_answers_before_loading(client, monkeypatch):
+    calls = []
+    monkeypatch.setattr(api, "load_models", lambda: calls.append(1))
+    assert client.post("/api/warmup").status_code == 202
+    assert calls == [1]
+
+
 def test_titles_are_short():
     assert sessions.make_title("  una   pregunta ") == "una pregunta"
     assert len(sessions.make_title("x" * 500)) == sessions.TITLE_LENGTH

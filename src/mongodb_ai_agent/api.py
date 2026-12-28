@@ -3,26 +3,53 @@
 import json
 import logging
 import threading
+import time
 from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager
 from typing import Any
 from uuid import UUID
 
 import ollama
 import requests
 import uvicorn
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from pymongo.errors import PyMongoError
 from starlette.concurrency import iterate_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import agent, sessions
-from .status import get_status
+from .config import PROJECT_ROOT
+from .status import get_status, load_models
+
+WEB_DIST = PROJECT_ROOT / "web" / "dist"
 
 logger = logging.getLogger("mongodb_ai_agent")
 
-app = FastAPI(title="MongoDB AI Agent", docs_url="/api/docs", openapi_url="/api/openapi.json", redoc_url=None)
+
+def connect() -> None:
+    try:
+        agent.get_graph()
+    except PyMongoError as error:
+        logger.error("Sin conexión inicial con MongoDB: %s", type(error).__name__)
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    """Abre la conexión con Atlas en segundo plano, para que la primera pregunta no la espere."""
+    threading.Thread(target=connect, daemon=True).start()
+    yield
+
+
+app = FastAPI(
+    title="MongoDB AI Agent",
+    lifespan=lifespan,
+    docs_url="/api/docs",
+    openapi_url="/api/openapi.json",
+    redoc_url=None,
+)
 # Solo se aceptan peticiones dirigidas a este equipo (evita ataques de DNS rebinding).
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 
@@ -59,9 +86,10 @@ def chat_events(request: ChatRequest, cancelled: threading.Event) -> Iterator[st
         yield sse({"type": "error", "code": "busy"})
         return
     try:
+        started = time.time()  # El tiempo mostrado incluye la conexión con Atlas.
         session_id = str(request.session_id)
         sessions.touch(session_id, request.message)
-        for event in agent.stream_turn(session_id, request.message, request.language, cancelled):
+        for event in agent.stream_turn(session_id, request.message, request.language, cancelled, started):
             yield sse(event)
     except Exception as error:
         # Solo el tipo: el mensaje de PyMongo puede incluir datos del clúster.
@@ -112,6 +140,18 @@ def chat(request: ChatRequest) -> StreamingResponse:
     return StreamingResponse(
         cancellable(request), media_type="text/event-stream", headers={"Cache-Control": "no-cache"}
     )
+
+
+@app.post("/api/warmup", status_code=202)
+def warmup(tasks: BackgroundTasks) -> dict[str, str]:
+    """Carga los modelos en memoria mientras el usuario escribe, para acortar la primera espera."""
+    tasks.add_task(load_models)
+    return {"status": "accepted"}
+
+
+# La interfaz compilada se sirve desde el mismo origen; va al final para no tapar /api.
+if WEB_DIST.is_dir():
+    app.mount("/", StaticFiles(directory=WEB_DIST, html=True), name="web")
 
 
 def main() -> None:

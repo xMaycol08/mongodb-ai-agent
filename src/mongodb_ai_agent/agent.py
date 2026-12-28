@@ -47,8 +47,11 @@ CHAT_PROMPT = """You are MongoDB AI Agent, an independent educational assistant 
 
 The user's last message does not need the documentation. Reply in {language} in one to three sentences:
 - Greetings, thanks or questions about you: reply naturally.
-- Questions about this conversation: use the messages above. If there are none, say this is the first message.
-- Anything else: do not answer it. Say you can only help with MongoDB and invite the user to ask about it."""
+- Questions about this conversation ("¿Qué te pregunté?", "What did I ask you?"): the user wants to know what THEY asked YOU. Quote their questions from the list below, starting with "{recall}". If the list is empty, say this is their first message.
+- Anything else: do not answer it. Say you can only help with MongoDB and invite the user to ask about it.
+
+Questions the user asked you before, oldest first:
+{asked}"""
 
 # La documentación describe cada concepto por separado y casi nunca los compara de forma literal.
 COMPARISON_HINT = """
@@ -56,6 +59,7 @@ COMPARISON_HINT = """
 If it does not define one of them, define it in one sentence and end that sentence with "({label})" instead of a citation.)"""
 
 LANGUAGE_NAMES = {"es": "Spanish", "en": "English"}
+RECALL = {"es": "Me preguntaste", "en": "You asked me"}
 GENERAL_KNOWLEDGE = {"es": "conocimiento general, no documentado", "en": "general knowledge, not from the documentation"}
 
 CITATION = re.compile(r"\s*\[(\d+(?:\s*,\s*\d+)*)\]")
@@ -115,17 +119,24 @@ def router_prompt(messages: list[AnyMessage]) -> list[AnyMessage]:
 def answer_prompt(messages: list[AnyMessage], language: Language) -> list[AnyMessage]:
     turn = split_turns(messages)[-1]
     results = [m.text for m in turn if isinstance(m, ToolMessage)]
-    template, question = CHAT_PROMPT, turn[0].text
-    if results:
-        template = ANSWER_PROMPT
+    history = recent_history(messages)
+    question = turn[0].text
+    if not results:
+        asked = [m.text for m in history if isinstance(m, HumanMessage)]
+        system = CHAT_PROMPT.format(
+            language=LANGUAGE_NAMES[language],
+            recall=RECALL[language],
+            asked="\n".join(f'{i}. "{q}"' for i, q in enumerate(asked, 1)) or "(none)",
+        )
+    else:
+        system = ANSWER_PROMPT.format(language=LANGUAGE_NAMES[language])
         question = "Documentation:\n\n" + "\n\n".join(results) + f"\n\n---\nUser request: {question}"
         calls = [c for m in turn if isinstance(m, AIMessage) for c in m.tool_calls]
         if any(c["name"] == "get_page" for c in calls):
             question += "\n(The page they mean is above. If they want a summary, summarize its key points.)"
         elif any(len(expand_query(str(c["args"].get("query", "")))) > 1 for c in calls):
             question += COMPARISON_HINT.format(label=GENERAL_KNOWLEDGE[language])
-    system = SystemMessage(template.format(language=LANGUAGE_NAMES[language]))
-    return [system, *recent_history(messages), HumanMessage(question)]
+    return [SystemMessage(system), *history, HumanMessage(question)]
 
 
 def format_sources(sources: list[Source], first_number: int, budget: int) -> str:
@@ -169,6 +180,7 @@ def answer_node(state: State, config: RunnableConfig) -> dict[str, Any]:
             break  # Cierra la conexión con Ollama, que deja de generar.
     available = {s["number"] for m in turn if isinstance(m, ToolMessage) for s in m.artifact["sources"]}
     mentioned = {int(n) for group in CITATION.findall(reply.text) for n in re.findall(r"\d+", group)}
+    reply.additional_kwargs["stopped"] = options["cancelled"].is_set()
     reply.additional_kwargs["cited"] = sorted(mentioned & available)
     reply.additional_kwargs["elapsed_ms"] = int((time.time() - turn[0].additional_kwargs["started_at"]) * 1000)
     return {"messages": [reply]}
@@ -225,7 +237,7 @@ def public_sources(sources: list[Source], first_number: int) -> list[dict[str, A
             "section": s["section"],
             "url": s["url"],
             "score": None if s["score"] is None else round(s["score"], 4),
-            "excerpt": re.sub(r"\s+", " ", s["text"])[:280],
+            "excerpt": re.sub(r"\s+", " ", re.sub(r"[*`]", "", s["text"]))[:280],
         }
         for number, s in enumerate(sources, first_number)
     ]
@@ -262,12 +274,15 @@ def get_graph():
 
 
 def stream_turn(
-    session_id: str, question: str, language: Language, cancelled: Event | None = None
+    session_id: str,
+    question: str,
+    language: Language,
+    cancelled: Event | None = None,
+    started: float | None = None,
 ) -> Iterator[dict[str, Any]]:
     """Ejecuta un turno y emite sus eventos: tool_start, tool_end, token y done."""
-    started = time.time()
     config = {"configurable": {"thread_id": session_id, "language": language, "cancelled": cancelled or Event()}}
-    message = HumanMessage(question, additional_kwargs={"started_at": started})
+    message = HumanMessage(question, additional_kwargs={"started_at": started or time.time()})
     for mode, payload in get_graph().stream({"messages": [message]}, config, stream_mode=["messages", "custom"]):
         if mode == "custom":
             yield payload
@@ -294,6 +309,7 @@ def describe_turn(turn: list[AnyMessage]) -> dict[str, Any]:
         "question": turn[0].text,
         "answer": answer.text if answer else "",
         "elapsed_ms": answer.additional_kwargs.get("elapsed_ms") if answer else None,
+        "stopped": answer.additional_kwargs.get("stopped", False) if answer else True,
         "cited": answer.additional_kwargs.get("cited", []) if answer else [],
         "tools": [
             {"id": m.tool_call_id, "name": m.name, "args": calls[m.tool_call_id]["args"], **m.artifact}

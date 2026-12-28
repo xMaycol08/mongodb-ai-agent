@@ -1,5 +1,7 @@
 """El grafo con un modelo guionizado: comprueba el flujo sin red ni GPU."""
 
+from threading import Event
+
 import pytest
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
@@ -35,12 +37,12 @@ def passage(n, score=0.9):
 
 @pytest.fixture
 def run(monkeypatch):
-    def _run(*replies, question="¿Pregunta?", passages=None, session="s"):
+    def _run(*replies, question="¿Pregunta?", passages=None, session="s", cancelled=None):
         llm = ScriptedLLM(*replies)
         monkeypatch.setattr(agent, "get_llm", lambda: llm)
         if passages is not None:
             monkeypatch.setattr(tools, "relevant_passages", passages)
-        events = list(agent.stream_turn(session, question, "es"))
+        events = list(agent.stream_turn(session, question, "es", cancelled))
         return llm, events, agent.read_turns(session)
 
     graph = agent.build_graph(InMemorySaver())
@@ -108,6 +110,21 @@ def test_infrastructure_failure_closes_the_tool_event(run, monkeypatch):
         for event in agent.stream_turn("s", "x", "es"):
             events.append(event)
     assert [(e["type"], e.get("status")) for e in events] == [("tool_start", None), ("tool_end", "error")]
+
+
+def test_stopped_answer_is_saved_as_incomplete(run):
+    cancelled = Event()
+    cancelled.set()
+    _, _, turns = run(AIMessage(""), AIMessage("Hola, ¿en qué te ayudo?"), cancelled=cancelled)
+    assert turns[0]["stopped"] is True
+    assert turns[0]["answer"] == "Hola"  # Se corta en el primer trozo.
+
+
+def test_memory_question_lists_what_the_user_asked():
+    messages = [HumanMessage("¿Qué es un índice?"), AIMessage("..."), HumanMessage("¿Qué te pregunté?")]
+    system = agent.answer_prompt(messages, "es")[0].text
+    assert '1. "¿Qué es un índice?"' in system
+    assert "Me preguntaste" in system
 
 
 def test_history_is_bounded_and_drops_old_citations():
