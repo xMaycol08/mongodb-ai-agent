@@ -42,6 +42,7 @@ def run(monkeypatch):
         monkeypatch.setattr(agent, "get_llm", lambda: llm)
         if passages is not None:
             monkeypatch.setattr(tools, "relevant_passages", passages)
+            monkeypatch.setattr(tools, "with_context", lambda _query, found: found)
         events = list(agent.stream_turn(session, question, "es", cancelled))
         return llm, events, agent.read_turns(session)
 
@@ -120,6 +121,17 @@ def test_stopped_answer_is_saved_as_incomplete(run):
     assert turns[0]["answer"] == "Hola"  # Se corta en el primer trozo.
 
 
+def test_code_missing_from_the_sources_is_flagged(run):
+    _, events, turns = run(
+        call("search_docs", query="index"),
+        AIMessage("Usa `db.c.createIndex()` y `db.c.magicIndex()` [1]."),
+        passages=lambda q: [passage(1) | {"text": "Use db.collection.createIndex()."}],
+    )
+    assert "`magicIndex` no aparece" in turns[0]["answer"]
+    assert "`createIndex` no" not in turns[0]["answer"]
+    assert any(e["type"] == "token" and "magicIndex" in e["text"] for e in events)
+
+
 def test_memory_question_lists_what_the_user_asked():
     messages = [HumanMessage("¿Qué es un índice?"), AIMessage("..."), HumanMessage("¿Qué te pregunté?")]
     system = agent.answer_prompt(messages, "es")[0].text
@@ -158,3 +170,10 @@ def test_comparisons_mix_both_searches_without_repeats():
 )
 def test_comparisons_are_split(query, expected):
     assert tools.expand_query(query) == expected
+
+
+def test_label_tables_are_grouped_and_other_tables_kept():
+    labels = "| Case | Method |\n| --- | --- |\n| a | X |\n| b | Y |\n| c | X |\n| d | Y |\n"
+    assert agent.group_labels(labels) == "Method: X\n- a\n- c\n\nMethod: Y\n- b\n- d\n"
+    fields = "| Field | Type |\n| --- | --- |\n| a | int |\n| b | text |\n| c | date |\n| d | bool |\n"
+    assert agent.group_labels(fields) == fields

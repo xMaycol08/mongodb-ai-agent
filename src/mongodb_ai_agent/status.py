@@ -1,4 +1,4 @@
-"""Estado real de los servicios que usa el agente."""
+"""Estado real de los servicios que usa el agente. Uso como diagnóstico: python -m mongodb_ai_agent.status"""
 
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -91,3 +91,34 @@ def load_models() -> None:
         embed_query("MongoDB")
     except (OSError, ollama.ResponseError):
         pass  # Es solo una optimización: la pregunta mostrará el error si persiste.
+
+
+def report(status: dict[str, Any]) -> list[tuple[bool, str]]:
+    """Comprobaciones legibles, con lo que hay que hacer si algo falla."""
+    model, mongodb = status["ollama"], status["mongodb"]
+    checks = [(model["online"], "Ollama en marcha" if model["online"] else "Ollama no responde")]
+    if model["online"]:
+        for name, installed in (
+            (model["llm_model"], model["llm_installed"]),
+            (model["embedding_model"], model["embedding_installed"]),
+        ):
+            checks.append((installed, f"Modelo {name}" + ("" if installed else ": no está; ejecuta setup.ps1")))
+    if not mongodb["online"]:
+        hint = "revisa tu conexión, tu IP en Network Access y las credenciales de .env"
+        return [*checks, (False, f"MongoDB Atlas no responde: {hint}")]
+    checks.append((True, "MongoDB Atlas conectado"))
+    ready = mongodb["index_ready"] and bool(mongodb["chunks"])
+    text = f"Índice vectorial con {mongodb['chunks']} fragmentos" if ready else "Índice vectorial no disponible; ejecuta setup.ps1"
+    return [*checks, (ready, text)]
+
+
+def main() -> None:
+    checks = report(get_status())
+    for passed, text in checks:
+        print(f"    [{'OK' if passed else 'X'}] {text}")
+    if not all(passed for passed, _ in checks):
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()

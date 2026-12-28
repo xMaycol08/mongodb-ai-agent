@@ -9,7 +9,7 @@ from langchain_core.tools import tool
 from pydantic import Field
 
 from . import db
-from .retrieval import Passage, relevant_passages
+from .retrieval import Passage, relevant_passages, with_context
 
 MAX_PAGE_CHARS = 9000
 NOTHING_FOUND = "No documentation was found for this question."
@@ -65,7 +65,7 @@ def search_docs(
 ) -> tuple[str, list[Source]]:
     """Semantic search over the official MongoDB documentation. Use it for any question about
     MongoDB, Atlas, vector search, embeddings, RAG, AI agents, performance, indexes or data modeling."""
-    passages = merge_results([relevant_passages(q) for q in expand_query(query)], limit=6)
+    passages = with_context(query, merge_results([relevant_passages(q) for q in expand_query(query)], limit=6))
     if not passages:
         return NOTHING_FOUND, []
     return "", [

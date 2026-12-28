@@ -29,14 +29,10 @@ def test_vector_index_is_queryable():
     [
         ("MongoDB backup best practices", {"backups"}),
         ("¿Cuáles son las mejores prácticas para las copias de seguridad?", {"backups"}),
-        pytest.param(
-            "¿Cuáles son las mejores prácticas para respaldar MongoDB?",
-            {"backups"},
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="El modelo de embeddings confunde «respaldar» con «apoyar»; conviene buscar en inglés",
-            ),
-        ),
+        ("¿Cuáles son las mejores prácticas para respaldar MongoDB?", {"backups"}),
+        ("¿Con qué herramienta respaldo mis colecciones?", {"backups"}),
+        ("respaldar un clúster con sharding", {"backups"}),
+        ("¿Qué índice respalda esta consulta?", {"performance", "indexes"}),
         ("¿Cómo funciona MongoDB Vector Search?", {"vector-search", "ai"}),
         ("How can I improve MongoDB query performance?", {"performance", "indexes"}),
         ("¿Cómo elijo una shard key?", {"replication-sharding"}),

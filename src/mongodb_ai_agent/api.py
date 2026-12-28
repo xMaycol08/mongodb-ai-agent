@@ -22,6 +22,8 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import agent, sessions
 from .config import PROJECT_ROOT
+from .retrieval import VectorIndexUnavailable
+from .security import LocalOnlyMiddleware
 from .status import get_status, load_models
 
 WEB_DIST = PROJECT_ROOT / "web" / "dist"
@@ -46,12 +48,11 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(
     title="MongoDB AI Agent",
     lifespan=lifespan,
-    docs_url="/api/docs",
-    openapi_url="/api/openapi.json",
-    redoc_url=None,
+    openapi_url=None,  # La página de documentación cargaría scripts de un CDN externo.
 )
 # Solo se aceptan peticiones dirigidas a este equipo (evita ataques de DNS rebinding).
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
+app.add_middleware(LocalOnlyMiddleware)
 
 # La GPU atiende una respuesta a la vez.
 generation_lock = threading.Lock()
@@ -67,6 +68,8 @@ class ChatRequest(BaseModel):
 
 def error_code(error: Exception) -> str:
     """Código estable que la interfaz traduce; el detalle interno nunca sale del servidor."""
+    if isinstance(error, VectorIndexUnavailable):
+        return "index_unavailable"
     if isinstance(error, PyMongoError):
         return "mongodb_unavailable"
     if isinstance(error, ollama.ResponseError):
@@ -116,6 +119,12 @@ async def cancellable(request: ChatRequest) -> AsyncIterator[str]:
 def mongodb_error(_: Request, error: PyMongoError) -> JSONResponse:
     logger.error("Fallo de MongoDB: %s", type(error).__name__)
     return JSONResponse({"detail": "mongodb_unavailable"}, status_code=503)
+
+
+@app.get("/api/health")
+def health() -> dict[str, str]:
+    """Respuesta inmediata, sin consultar servicios: identifica a la aplicación en su puerto."""
+    return {"app": "mongodb-ai-agent"}
 
 
 @app.get("/api/status")

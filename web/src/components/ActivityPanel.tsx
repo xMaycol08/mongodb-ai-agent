@@ -1,4 +1,4 @@
-import { ArrowUpRight, BookOpenText, Check, ListTree, LoaderCircle, Search, TriangleAlert } from "lucide-react";
+import { ArrowUpRight, BookOpenText, Check, ListTree, LoaderCircle, Search, TriangleAlert, Waypoints } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { useText } from "../i18n";
 import type { Source, ToolRun, Turn } from "../types";
@@ -8,6 +8,8 @@ const ICONS = { search_docs: Search, get_page: BookOpenText, list_topics: ListTr
 function SourceCard({ source, cited, focused }: { source: Source; cited: boolean; focused: boolean }) {
   const { t, score } = useText();
   const ref = useRef<HTMLLIElement>(null);
+  // La flecha acompaña siempre a la última palabra.
+  const lastWord = source.title.lastIndexOf(" ") + 1;
   useEffect(() => {
     if (focused) ref.current?.scrollIntoView({ block: "center", behavior: "smooth" });
   }, [focused]);
@@ -17,9 +19,11 @@ function SourceCard({ source, cited, focused }: { source: Source; cited: boolean
       <span className="source-number">{source.number}</span>
       <div>
         <a href={source.url} target="_blank" rel="noopener noreferrer" title={t.openDocs}>
-          {source.title}
-          {"\u00a0"}
-          <ArrowUpRight size={14} aria-hidden="true" />
+          {source.title.slice(0, lastWord)}
+          <span className="nowrap">
+            {source.title.slice(lastWord)}
+            <ArrowUpRight size={14} aria-hidden="true" />
+          </span>
         </a>
         {source.section && source.section !== source.title && <p className="source-section">{source.section}</p>}
         <p className="source-excerpt" lang="en">
@@ -78,7 +82,13 @@ function ToolStep({ tool }: { tool: ToolRun }) {
 
 export function ActivityPanel({ turn, focusedSource }: { turn: Turn | undefined; focusedSource: number | null }) {
   const { t, seconds } = useText();
-  if (!turn) return <p className="panel-empty">{t.activityEmpty}</p>;
+  if (!turn)
+    return (
+      <div className="panel-blank">
+        <Waypoints size={30} strokeWidth={1.5} aria-hidden="true" />
+        <p className="panel-empty">{t.activityEmpty}</p>
+      </div>
+    );
 
   const sources = turn.tools.flatMap((tool) => tool.sources);
   const cited = new Set(turn.cited);

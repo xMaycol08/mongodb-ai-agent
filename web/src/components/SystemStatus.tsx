@@ -19,7 +19,7 @@ function Row({ label, value, detail, state }: { label: string; value: string; de
   );
 }
 
-export function SystemStatus({ backend, status, sessionId, savedTurns }: Health & { sessionId: string; savedTurns: number }) {
+export function SystemStatus({ backend, status, savedTurns }: Health & { savedTurns: number }) {
   const { t, count } = useText();
   // Sin servidor no se sabe cómo están los demás servicios: no se da por hecho que hayan caído.
   const unavailable: { value: string; state: State } =
@@ -68,7 +68,6 @@ export function SystemStatus({ backend, status, sessionId, savedTurns }: Health 
           value={savedTurns ? t.memoryTurns(savedTurns) : t.memoryEmpty}
           state={savedTurns ? "on" : "idle"}
         />
-        <Row label={t.session} value="" detail={sessionId.slice(0, 8)} />
       </dl>
     </details>
   );

@@ -81,3 +81,24 @@ def test_each_defined_term_is_its_own_chunk():
         {"section": "Key Concepts: vector", "text": "A vector is an array of numbers.\n\nIt has dimensions."},
         {"section": "Key Concepts: embedding model", "text": "Embedding models are algorithms that create vectors."},
     ]
+
+
+def test_code_is_never_split_and_travels_with_its_introduction():
+    code = "```js\n" + "db.c.find({ a: 1 });\n\n" * 40 + "```"
+    raw = "# T\n\n" + "Long explanation. " * 40 + "\n\nRun this query:\n\n" + code
+    parts = split_page(clean_markdown(raw))
+    assert all(p["text"].count("```") % 2 == 0 for p in parts)
+    assert parts[-1]["text"].startswith("Run this query:")
+
+
+def test_other_languages_and_repeated_rows_are_dropped():
+    table = "| Field | Type |\n| --- | --- |\n| `path` | String |"
+    raw = f"# T\n\nIntro.\n\n```java\nint a;\n```\n\n```python\na = 1\n```\n\n{table}\n\n{table}\n| `limit` | Int |"
+    text = clean_markdown(raw)
+    assert "int a" not in text and "a = 1" in text
+    assert text.count("`path`") == 1 and "`limit`" in text
+
+
+def test_link_lists_are_not_indexed():
+    raw = "# T\n\n" + "Useful content. " * 10 + "\n\n## Options\n\nTo learn about query options, see:\n\n- One Page About It\n\n- Another Page"
+    assert [p["section"] for p in split_page(raw)] == ["T"]

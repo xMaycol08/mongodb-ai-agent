@@ -43,10 +43,40 @@ def test_respaldar_reaches_the_backup_documentation(session):
         assert db.chunks().count_documents({"url": source["url"], "section": source["section"]}) > 0
 
 
-def test_comparison_is_answered_from_the_documentation(session):
-    _, turn = ask(session, "¿Cuál es la diferencia entre un modelo de embeddings y un LLM?")
-    assert "LLM" in turn["tools"][0]["args"]["query"]
-    assert turn["cited"]
+def test_comparison_is_built_from_the_documentation(session):
+    _, turn = ask(session, "Compara documentos embebidos y referencias en una tabla")
+    assert "|--" in turn["answer"].replace(" ", "")
+    assert len(turn["cited"]) >= 2
+
+
+def test_code_follows_the_documented_syntax(session):
+    _, turn = ask(session, "Muéstrame un ejemplo de consulta con $vectorSearch")
+    code = "".join(re.findall(r"```.*?```", turn["answer"], re.S))
+    for field in ("$vectorSearch", "index", "path", "numCandidates", "limit"):
+        assert field in code
+    # El texto y el vector de consulta son alternativas: nunca van juntos.
+    assert ("queryVector" in code) != bool(re.search(r"[\"']?query[\"']?\s*:", code))
+    assert "Compruébalo antes de usarlo" not in turn["answer"]
+
+
+def test_concepts_keep_the_meaning_of_the_documentation(session):
+    _, turn = ask(session, "¿Cómo elijo una buena shard key?")
+    answer = turn["answer"].lower()
+    assert "cardinalidad" in answer and "frecuencia" in answer
+    # La frecuencia es de los valores en los datos, no de su uso en las consultas.
+    assert not re.search(r"frecuencia[^.\n]{0,80}(?:en|de) (?:las )?consultas", answer)
+
+
+def test_missing_documentation_is_admitted_without_code(session):
+    _, turn = ask(session, "¿Cómo configuro Kubernetes para MongoDB?")
+    assert "```" not in turn["answer"]
+    assert re.search(r"no (?:se )?encontr|no incluye|no (?:está|aparece)", turn["answer"].lower())
+
+
+@pytest.mark.parametrize("question", ["¿Cómo respaldo una sola base de datos?", "Quiero hacer un respaldo en Atlas"])
+def test_other_ways_to_ask_about_backups(session, question):
+    _, turn = ask(session, question)
+    assert turn["tools"][0]["sources"][0]["url"] in urls("backups")
 
 
 def test_page_summary_reads_the_requested_page(session):

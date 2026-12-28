@@ -22,6 +22,7 @@ export interface ToolRun {
 
 export type ErrorCode =
   | "mongodb_unavailable"
+  | "index_unavailable"
   | "ollama_unavailable"
   | "ollama_error"
   | "model_missing"

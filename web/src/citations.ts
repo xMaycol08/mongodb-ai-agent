@@ -34,3 +34,6 @@ function transform(node: Parent, available: ReadonlySet<number>): void {
 export function remarkCitations(options: { available: ReadonlySet<number> }) {
   return (tree: Root) => transform(tree as Parent, options.available);
 }
+
+/** El modelo a veces cierra con una lista "[1] Página > Sección" que repite el panel de fuentes. */
+export const withoutSourceList = (text: string) => text.replace(/(?:\n\s*(?:[-*]\s+)?\[\d+\][^\n>]+ > [^\n]*)+\s*$/, "");

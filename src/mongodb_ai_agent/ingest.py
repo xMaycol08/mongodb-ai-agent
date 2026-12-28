@@ -19,9 +19,10 @@ from .config import get_settings
 from .corpus import CORPUS, DOCS_BASE_URL
 from .embeddings import embed_documents
 
-PIPELINE_VERSION = 2  # Súbelo al cambiar la limpieza o la fragmentación.
-MAX_CODE_CHARS = 900
-MAX_CHUNKS_PER_PAGE = 50
+PIPELINE_VERSION = 3  # Súbelo al cambiar la limpieza o la fragmentación.
+CHUNK_CHARS = 1200
+MAX_CODE_CHARS = 1500
+MAX_CHUNKS_PER_PAGE = 80
 # Listas de enlaces: puntúan alto en las búsquedas y no responden nada.
 LINK_SECTIONS = {"learn more", "see also", "next steps", "additional resources", "learn by watching"}
 FENCE = re.compile(r"^[ \t]*(`{3,})[^\n]*\n.*?^[ \t]*\1[ \t]*$", re.M | re.S)
@@ -29,18 +30,21 @@ FENCE = re.compile(r"^[ \t]*(`{3,})[^\n]*\n.*?^[ \t]*\1[ \t]*$", re.M | re.S)
 # En «Key Concepts», cada término es un párrafo corto sin puntuación seguido de su definición.
 TERM = re.compile(r"(?:^|\n\n)(\w[\w \-]{1,40})\n\n(?=[A-Z])")
 
-splitter = RecursiveCharacterTextSplitter(chunk_size=1200, chunk_overlap=120)
+# La documentación repite cada ejemplo por lenguaje; se conservan mongosh, consola y Python.
+OTHER_LANGUAGES = {
+    "c", "cpp", "csharp", "go", "java", "kotlin", "php", "ruby", "rust", "scala", "swift", "typescript", "xml",
+}  # fmt: skip
+
+splitter = RecursiveCharacterTextSplitter(chunk_size=CHUNK_CHARS, chunk_overlap=0)
 
 
-def clean_markdown(raw: str) -> str:
-    """Quita navegación, enlaces, código muy largo y los párrafos repetidos por las pestañas."""
-    text = re.sub(r"<!--.*?-->", "", raw, flags=re.S)
-    text = re.sub(r"^> (This page location|For the complete).*$", "", text, flags=re.M)
-    text = FENCE.sub(lambda m: m.group(0) if len(m.group(0)) <= MAX_CODE_CHARS else "", text)
-    text = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", text)
-    text = re.sub(r"\[([^\]]+)\]\((?:https?:|/|#)[^)]*\)", r"\1", text)
+def useful_code(fence: re.Match[str]) -> str:
+    language = re.match(r"\s*`+\s*([\w+#]*)", fence.group(0)).group(1).lower()
+    return "" if len(fence.group(0)) > MAX_CODE_CHARS or language in OTHER_LANGUAGES else fence.group(0)
 
-    # Los bloques de código se tratan como una unidad para no partirlos al deduplicar.
+
+def split_blocks(text: str) -> list[str]:
+    """Párrafos y bloques de código; el código es una unidad y nunca se parte."""
     blocks: list[str] = []
     position = 0
     for match in FENCE.finditer(text):
@@ -48,14 +52,34 @@ def clean_markdown(raw: str) -> str:
         blocks.append(match.group(0))
         position = match.end()
     blocks += re.split(r"\n\s*\n", text[position:])
+    return [b.strip("\n") for b in blocks if b.strip()]
+
+
+def is_code(block: str) -> bool:
+    return block.lstrip().startswith("```")
+
+
+def clean_markdown(raw: str) -> str:
+    """Quita navegación, enlaces, código que no se usa y los párrafos repetidos por las pestañas."""
+    text = re.sub(r"<!--.*?-->", "", raw, flags=re.S)
+    text = re.sub(r"^> (This page location|For the complete).*$", "", text, flags=re.M)
+    text = FENCE.sub(useful_code, text)
+    text = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", text)
+    text = re.sub(r"\[([^\]]+)\]\((?:https?:|/|#)[^)]*\)", r"\1", text)
 
     seen: set[str] = set()
     kept = []
-    for block in blocks:
+    for block in split_blocks(text):
+        if block.startswith("| "):  # Las pestañas repiten tablas casi iguales: basta con las filas nuevas.
+            rows = [r for r in block.splitlines() if r not in seen]
+            seen.update(r for r in rows if not r.startswith("| ---"))
+            if not any(r.startswith("| ") and not r.startswith("| ---") for r in rows):
+                continue
+            block = "\n".join(rows)
         key = re.sub(r"[\s*\-]+", " ", block).strip()
         if key and (key not in seen or block.startswith("#")):
             seen.add(key)
-            kept.append(block.strip("\n"))
+            kept.append(block)
     return "\n\n".join(kept)
 
 
@@ -68,6 +92,26 @@ def split_definitions(body: str) -> list[tuple[str, str]]:
     """Pares (término, definición): juntos en un fragmento, el vector no representa a ninguno."""
     _, *pieces = TERM.split(body)
     return [(term, text.strip()) for term, text in zip(pieces[::2], pieces[1::2])]
+
+
+def is_link_list(text: str) -> bool:
+    """«Para saber más, consulta:» y una lista de títulos: se parece a cualquier pregunta y no responde nada."""
+    prose = [b for b in split_blocks(text) if not re.match(r"\s*(?:[-*] |\*\*See also)", b)]
+    return len(text) < 600 and all(re.search(r"\bsee\b[^.]*:$", b.strip()) for b in prose)
+
+
+def pack_blocks(blocks: list[str]) -> list[str]:
+    """Une bloques hasta el tamaño del fragmento; el código viaja con la frase que lo presenta."""
+    chunks: list[list[str]] = [[]]
+    for block in blocks:
+        pieces = [block] if is_code(block) else splitter.split_text(block)
+        for piece in pieces:
+            current = chunks[-1]
+            if current and sum(map(len, current)) + len(piece) > CHUNK_CHARS:
+                introduces = is_code(piece) and len(current) > 1 and not is_code(current[-1]) and len(current[-1]) < 400
+                chunks.append([current.pop()] if introduces else [])
+            chunks[-1].append(piece)
+    return ["\n\n".join(chunk) for chunk in chunks if chunk]
 
 
 def split_page(markdown: str) -> list[dict]:
@@ -89,7 +133,7 @@ def split_page(markdown: str) -> list[dict]:
         if definitions:
             result += [{"section": f"{name}: {term}", "text": text} for term, text in definitions]
             continue
-        result += [{"section": name, "text": part} for part in splitter.split_text(body)]
+        result += [{"section": name, "text": part} for part in pack_blocks(split_blocks(body)) if not is_link_list(part)]
     return result[:MAX_CHUNKS_PER_PAGE]
 
 
@@ -112,9 +156,9 @@ def download(path: str) -> str:
 def ingest_page(category: str, path: str, raw: str) -> tuple[str, int]:
     markdown = clean_markdown(raw)
     title = page_title(markdown)
-    digest = hashlib.sha256(f"{PIPELINE_VERSION}\n{markdown}".encode()).hexdigest()
-
     parts = split_page(markdown)
+    digest = hashlib.sha256(f"{PIPELINE_VERSION}\n{title}\n{parts}".encode()).hexdigest()
+
     stored = db.chunks().count_documents({"page_id": path, "page_hash": digest})
     if parts and stored == len(parts):
         return "sin cambios", stored

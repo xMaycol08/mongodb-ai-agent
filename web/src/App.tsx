@@ -16,6 +16,7 @@ export function App() {
   const [language, setLanguage] = useState(readLanguage);
   useEffect(() => {
     document.documentElement.lang = language;
+    document.title = `MongoDB AI Agent | ${dictionaries[language].tagline}`;
     saveLanguage(language);
   }, [language]);
   return (
@@ -103,7 +104,16 @@ function Workspace({ onLanguage }: { onLanguage: (language: Language) => void })
     if (!drawer) return;
     const close = (e: KeyboardEvent) => e.key === "Escape" && setDrawer(null);
     window.addEventListener("keydown", close);
-    return () => window.removeEventListener("keydown", close);
+    // El foco entra en el panel deslizante y vuelve a su sitio al cerrarlo.
+    const opener = document.activeElement as HTMLElement | null;
+    const button = document.querySelector<HTMLElement>(
+      drawer === "history" ? ".sidebar .drawer-close" : ".panel .drawer-close",
+    );
+    button?.focus({ preventScroll: true });
+    return () => {
+      window.removeEventListener("keydown", close);
+      if (button?.offsetParent) opener?.focus({ preventScroll: true });
+    };
   }, [drawer]);
 
   const title = useMemo(() => sessions?.find((s) => s.id === sessionId)?.title, [sessions, sessionId]);
@@ -224,10 +234,10 @@ function Workspace({ onLanguage }: { onLanguage: (language: Language) => void })
             <X size={18} />
           </button>
         </div>
-        <div className="panel-body">
+        <div className="panel-body" key={activeTurn?.key}>
           <ActivityPanel turn={activeTurn} focusedSource={selection?.source ?? null} />
         </div>
-        <SystemStatus backend={backend} status={status} sessionId={sessionId} savedTurns={savedTurns} />
+        <SystemStatus backend={backend} status={status} savedTurns={savedTurns} />
       </aside>
       <button type="button" className="scrim" tabIndex={-1} aria-label={t.close} onClick={() => setDrawer(null)} />
     </div>

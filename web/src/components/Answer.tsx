@@ -40,6 +40,8 @@ export const Answer = memo(function Answer({ text, sourceNumbers, onCite }: Prop
   const components = useMemo<Components>(
     () => ({
       pre: CodeBlock,
+      // Las respuestas no cargan imágenes remotas: podrían revelar datos a otro servidor.
+      img: ({ alt }) => <>{alt}</>,
       table: (props) => (
         <div className="table-scroll" tabIndex={0}>
           <table>{props.children}</table>

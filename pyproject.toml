@@ -2,6 +2,7 @@
 name = "mongodb-ai-agent"
 version = "1.0.0"
 description = "Asistente inteligente con RAG y modelos locales sobre la documentación de MongoDB"
+readme = "README.md"
 requires-python = ">=3.12,<3.14"
 license = "Apache-2.0"
 dependencies = [

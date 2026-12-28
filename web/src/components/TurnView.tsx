@@ -1,6 +1,7 @@
 import { CircleAlert, CircleStop, FileText, MessageCircle, RotateCcw } from "lucide-react";
 import { memo, useCallback, useEffect, useState } from "react";
 import { useText } from "../i18n";
+import { withoutSourceList } from "../citations";
 import type { Turn } from "../types";
 import { Answer } from "./Answer";
 import { CopyButton } from "./CopyButton";
@@ -52,6 +53,7 @@ export const TurnView = memo(function TurnView({ turn, selected, onSelect, onRet
   const { t, seconds } = useText();
   const sources = turn.tools.flatMap((tool) => tool.sources);
   const cite = useCallback((n: number) => onSelect(turn.key, n), [onSelect, turn.key]);
+  const answer = withoutSourceList(turn.answer);
   const long = turn.question.length > 140;
 
   return (
@@ -59,7 +61,7 @@ export const TurnView = memo(function TurnView({ turn, selected, onSelect, onRet
       <h2 className={long ? "question question-long" : "question"}>{turn.question}</h2>
       {turn.answer && (
         <div data-streaming={turn.state === "working"}>
-          <Answer text={turn.answer} sourceNumbers={sources.map((s) => s.number)} onCite={cite} />
+          <Answer text={answer} sourceNumbers={sources.map((s) => s.number)} onCite={cite} />
         </div>
       )}
       {turn.state === "working" && !turn.answer && <Progress turn={turn} />}
@@ -86,7 +88,7 @@ export const TurnView = memo(function TurnView({ turn, selected, onSelect, onRet
             {sources.length ? t.sourcesCount(sources.length) : turn.tools.length ? t.tools[turn.tools[0]!.name] : t.noTools}
           </button>
           {turn.elapsed_ms !== null && <span className="turn-time">{seconds(turn.elapsed_ms)}</span>}
-          <CopyButton getText={() => turn.answer} label={t.copyAnswer} />
+          <CopyButton getText={() => answer} label={t.copyAnswer} />
         </footer>
       )}
     </article>

@@ -1,7 +1,7 @@
 import { withoutRetried } from "./turns.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { splitCitations } from "./citations.ts";
+import { splitCitations, withoutSourceList } from "./citations.ts";
 import { readEvents } from "./sse.ts";
 
 function streamOf(...chunks: Uint8Array[]) {
@@ -47,4 +47,9 @@ test("un intento fallido desaparece si se reintentó, pero no si quedó pendient
   });
   const kept = withoutRetried([turn("a", ""), turn("a", "sí"), turn("b", "")]);
   assert.deepEqual(kept.map((t) => t.question + t.answer), ["así", "b"]);
+});
+
+test("se oculta la lista final de fuentes, pero no las citas del texto", () => {
+  assert.equal(withoutSourceList("Hola [1].\n\n[1] Índices > Crear\n[2] TTL > Notas"), "Hola [1].");
+  for (const text of ["Código\n\n[2]", "Usa a > b [1].", "[3] indica que sí."]) assert.equal(withoutSourceList(text), text);
 });
